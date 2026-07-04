@@ -1,0 +1,2111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F1B1A" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>SKC Finance</title>
+  <style>
+    html, body { margin: 0; padding: 0; background: #0F1B1A; -webkit-tap-highlight-color: transparent; }
+    #root { min-height: 100vh; }
+    /* Prevent iOS/Android double-tap zoom & rubber-band overscroll color mismatch */
+    body { overscroll-behavior-y: none; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+    <script>
+      // Standalone replacement for Claude artifacts' window.storage API.
+      // Same shape (get/set/delete/list, personal vs shared), backed by
+      // real localStorage — so it works offline, in a WebView, or packaged
+      // as an Android app, with no "publish" step required.
+      (function () {
+        function ns(key, shared) { return (shared ? "shared:" : "personal:") + key; }
+        window.storage = {
+          async get(key, shared = false) {
+            try {
+              const raw = localStorage.getItem(ns(key, shared));
+              if (raw === null || raw === undefined) return null;
+              return { key, value: raw, shared };
+            } catch (e) { return null; }
+          },
+          async set(key, value, shared = false) {
+            try {
+              localStorage.setItem(ns(key, shared), value);
+              return { key, value, shared };
+            } catch (e) { return null; }
+          },
+          async delete(key, shared = false) {
+            try {
+              localStorage.removeItem(ns(key, shared));
+              return { key, deleted: true, shared };
+            } catch (e) { return null; }
+          },
+          async list(prefix = "", shared = false) {
+            try {
+              const p = ns(prefix, shared);
+              const keys = [];
+              for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith(p)) keys.push(k.slice((shared ? "shared:" : "personal:").length));
+              }
+              return { keys, prefix, shared };
+            } catch (e) { return null; }
+          },
+        };
+      })();
+    </script>
+  <!-- React, ReactDOM, and an in-browser JSX compiler (Babel standalone). -->
+  <!-- Requires an internet connection on first load; after that the app -->
+  <!-- itself needs no network access except for the Google Fonts in its CSS. -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js" crossorigin></script>
+  <!-- Google Identity Services — only used if you set up Google Drive backup. -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+  <script type="text/babel" data-presets="react">
+      const { useState, useEffect, useMemo, useCallback } = React;
+
+      // --- Lightweight stand-ins for the lucide-react icons used in the app ---
+      // (lucide-react needs a bundler; these keep every <Trash2 size={13}/>-style
+      // call in the app below working unchanged, just rendered as glyphs.)
+      function makeIcon(glyph) {
+        return function Icon({ size = 16, style, className }) {
+          return (
+            <span
+              className={className}
+              style={{ fontSize: size, lineHeight: 1, display: "inline-block", verticalAlign: "middle", ...style }}
+            >
+              {glyph}
+            </span>
+          );
+        };
+      }
+      const Plus = makeIcon("+");
+      const X = makeIcon("✕");
+      const ArrowRightLeft = makeIcon("⇄");
+      const TrendingDown = makeIcon("↓");
+      const TrendingUp = makeIcon("↑");
+      const ShieldCheck = makeIcon("🛡");
+      const Package = makeIcon("📦");
+      const Download = makeIcon("⬇");
+      const Upload = makeIcon("⬆");
+      const Pencil = makeIcon("✎");
+      const Trash2 = makeIcon("🗑");
+      const ChevronDown = makeIcon("⌄");
+      const ChevronUp = makeIcon("⌃");
+      const CheckCircle2 = makeIcon("✅");
+      const Truck = makeIcon("🚚");
+      const Archive = makeIcon("🗄");
+
+      // --- Dependency-free replacement for the recharts donut chart ---
+      function SimpleDonutChart({ data, colors, formatValue }) {
+        const [hover, setHover] = useState(null);
+        const total = data.reduce((s, d) => s + (Number(d.value) || 0), 0);
+        const size = 220, cx = size / 2, cy = size / 2, outerR = 100, innerR = 62;
+        const toXY = (r, a) => {
+          const rad = (a * Math.PI) / 180;
+          return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+        };
+        let angle = -90;
+        const slices = data.map((d, i) => {
+          const value = Number(d.value) || 0;
+          const frac = total > 0 ? value / total : 0;
+          const sweep = frac * 360;
+          const start = angle;
+          const gap = sweep > 0 && data.length > 1 ? 2 : 0;
+          const end = angle + Math.max(sweep - gap, 0);
+          angle += sweep;
+          const largeArc = end - start > 180 ? 1 : 0;
+          const [x1, y1] = toXY(outerR, start);
+          const [x2, y2] = toXY(outerR, end);
+          const [x3, y3] = toXY(innerR, end);
+          const [x4, y4] = toXY(innerR, start);
+          const path =
+            sweep <= 0
+              ? ""
+              : `M ${x1} ${y1} A ${outerR} ${outerR} 0 ${largeArc} 1 ${x2} ${y2} L ${x3} ${y3} A ${innerR} ${innerR} 0 ${largeArc} 0 ${x4} ${y4} Z`;
+          return { path, color: colors[i % colors.length], name: d.name, value };
+        });
+        return (
+          <div style={{ position: "relative", width: "100%", height: "100%", display: "flex", justifyContent: "center", alignItems: "center" }}>
+            <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size}>
+              {slices.map((s, i) =>
+                s.path ? (
+                  <path
+                    key={i}
+                    d={s.path}
+                    fill={s.color}
+                    onMouseEnter={() => setHover(s)}
+                    onMouseLeave={() => setHover(null)}
+                    onTouchStart={() => setHover(s)}
+                    style={{ cursor: "pointer" }}
+                  />
+                ) : null
+              )}
+            </svg>
+            {hover && (
+              <div
+                style={{
+                  position: "absolute", background: "#0F1B1A", border: "1px solid #2C3D35",
+                  borderRadius: 8, fontSize: 12, padding: "6px 10px", color: "#EDEBE3", pointerEvents: "none",
+                }}
+              >
+                {hover.name}: {formatValue(hover.value)}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+const STORAGE_KEY = "finance-os-state-v4";
+
+// Default seed accounts. From v4 onward the actual list of accounts lives in
+// state.accountNames so accounts can be added/removed by the user; this is
+// only used to seed a brand-new ledger.
+const LIQUID_ACCOUNTS = ["Wallet", "Trust Bank", "bKash", "Nagad", "Rocket", "DBBL", "Emergency Fund"];
+const ACCOUNT_ICON = { "Trust Bank": "💳", Wallet: "👛", "Emergency Fund": "🛟", bKash: "📱", Rocket: "📱", Nagad: "📱", DBBL: "🏦", "City Bank": "🏦" };
+const ACCOUNT_LABEL = { DBBL: "Dutch-Bangla Bank" };
+const NON_LIQUID_CATEGORIES = ["Real Estate", "Vehicle", "Gold & Jewelry", "Electronics", "Investment", "Other"];
+const monthKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const monthLabel = (key) => { const [y, m] = key.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" }); };
+
+const CATEGORY_ICON = {
+  "Family Support": "🏠", "Faculty Dining": "🍽️", "Tea & Cigarette": "☕🚬", "Other Food & Snacks": "🍛",
+  Transport: "🚕", Shopping: "👕", "Office Expense": "🏢", Household: "🏠", Healthcare: "💊",
+  "Room Rent": "🏠", "Internet & Calling": "🌐", Other: "📦",
+};
+
+const fmt = (n) => "৳" + Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+const uid = () => Math.random().toString(36).slice(2, 10);
+const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
+const catIcon = (state, c) => state.categoryIcons?.[c] || CATEGORY_ICON[c] || "📦";
+const liabRemaining = (l) => Math.max(0, Number(l.amount || 0) - Number(l.paid || 0));
+const liabStatus = (l) => (liabRemaining(l) <= 0.0001 ? "settled" : Number(l.paid || 0) > 0 ? "partial" : "outstanding");
+const LOAN_STATUS_LABEL = { settled: "Settled", partial: "Partial", outstanding: "Loan" };
+const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const seedState = () => ({
+  accountNames: [...LIQUID_ACCOUNTS, "City Bank"],
+  accountLiquid: { "City Bank": false },
+  accounts: { "Trust Bank": 16777, Wallet: 280, "Emergency Fund": 500, bKash: 89, Rocket: 24, Nagad: 11, DBBL: 0, "City Bank": 0 },
+  accountStatus: { "City Bank": "frozen" },
+  categoryBudget: { "Family Support": 20000, "Faculty Dining": 4500, "Tea & Cigarette": 500, "Other Food & Snacks": 1000, Transport: 800, Shopping: 1500, "Office Expense": 300, Household: 500, Healthcare: 0, "Room Rent": 1500, "Internet & Calling": 350, Other: 500 },
+  categorySpent: { "Family Support": 20000, "Faculty Dining": 0, "Tea & Cigarette": 355, "Other Food & Snacks": 120, Transport: 40, Shopping: 681, "Office Expense": 40, Household: 40, Healthcare: 0, "Room Rent": 0, "Internet & Calling": 345, Other: 15 },
+  categoryIcons: {},
+  currentBudgetMonth: monthKey(),
+  budgetHistory: [],
+  receivedIncome: 39950,
+  expectedIncome: 3710,
+  savingsTarget: 5000,
+  savingsSaved: 0,
+  savingsAchievedFor: null,
+  emergencyTarget: 5000,
+  emergencyAchievedFor: null,
+  nonLiquidAssets: [],
+  _nonLiquidAssetsResetV5: true,
+  liabilities: [
+    { id: uid(), creditor: "Rono Pishemoshai", amount: 20000, paid: 0, payments: [], date: "2026-06-01", returnDate: "Anytime" },
+    { id: uid(), creditor: "Milon", amount: 3000, paid: 0, payments: [], date: "2026-06-01", returnDate: "Anytime" },
+    { id: uid(), creditor: "Ron Vaia", amount: 3000, paid: 0, payments: [], date: "2026-06-01", returnDate: "Anytime" },
+    { id: uid(), creditor: "Mahedi Vai", amount: 1000, paid: 0, payments: [], date: "2026-06-01", returnDate: "Anytime" },
+  ],
+  pendingOrders: [
+    { id: uid(), item: "Moto Edge 60 Fusion Phone Cover", amount: 531, status: "paid", paymentType: "prepaid", delivered: false, note: "Expected delivery: 23–25 July", date: daysAgo(2) },
+  ],
+  achievements: [],
+  lastBackupAt: null,
+  transactions: [
+    { id: uid(), type: "transfer", from: "Trust Bank", to: "Wallet", amount: 500, description: "", date: daysAgo(0.2), historical: true },
+    { id: uid(), type: "transfer", from: "Trust Bank", to: "Emergency Fund", amount: 500, description: "", date: daysAgo(0.5), historical: true },
+    { id: uid(), type: "expense", category: "Other", account: "Trust Bank", amount: 550, description: "Loan Repayment to Dipto", date: daysAgo(1), historical: true },
+    { id: uid(), type: "expense", category: "Internet & Calling", account: "Trust Bank", amount: 345, description: "Internet & Calling Bill", date: daysAgo(1.5), historical: true },
+    { id: uid(), type: "expense", category: "Shopping", account: "Trust Bank", amount: 531, description: "Moto Edge 60 Fusion Phone Cover", date: daysAgo(2), historical: true },
+  ],
+});
+
+// Backfill older saved states so every field this version relies on exists.
+function normalizeState(loaded) {
+  const s = loaded;
+  if (!Array.isArray(s.achievements)) s.achievements = [];
+  if (s.lastBackupAt === undefined) s.lastBackupAt = null;
+  if (!s.categoryIcons) s.categoryIcons = {};
+  if (s.savingsAchievedFor === undefined) s.savingsAchievedFor = null;
+  if (s.emergencyAchievedFor === undefined) s.emergencyAchievedFor = null;
+  if (!Array.isArray(s.liabilities)) s.liabilities = [];
+  s.liabilities = s.liabilities.map((l) => ({
+    ...l,
+    paid: Number(l.paid || 0),
+    payments: Array.isArray(l.payments) ? l.payments : [],
+    returnDate: l.returnDate || "Anytime",
+  }));
+
+  // Accounts: v4 moves the account list into state so accounts can be
+  // added/removed. Older saves only had `accounts` (a value map) — derive
+  // the name list and liquidity map from that plus the old fixed list.
+  if (!Array.isArray(s.accountNames)) {
+    const known = new Set([...LIQUID_ACCOUNTS, "City Bank", ...Object.keys(s.accounts || {})]);
+    s.accountNames = Array.from(known);
+  }
+  if (!s.accountLiquid) s.accountLiquid = {};
+  if (s.accountLiquid["City Bank"] === undefined && s.accountNames.includes("City Bank")) s.accountLiquid["City Bank"] = false;
+  if (!s.accounts) s.accounts = {};
+  s.accountNames.forEach((n) => { if (s.accounts[n] === undefined) s.accounts[n] = 0; });
+  if (!s.accountStatus) s.accountStatus = {};
+
+  // Non-liquid assets: v4 turned the single number into an editable list.
+  // Net Worth includes this list's total again as of v5.
+  if (typeof s.nonLiquidAssets === "number") {
+    s.nonLiquidAssets = s.nonLiquidAssets > 0
+      ? [{ id: uid(), name: "Non-Liquid Holdings", category: "Other", expectedMarketValue: s.nonLiquidAssets }]
+      : [];
+  }
+  if (!Array.isArray(s.nonLiquidAssets)) s.nonLiquidAssets = [];
+  // One-time cleanup requested when Net Worth started counting non-liquid
+  // assets again: wipe whatever was carried over so entries can be re-added
+  // fresh. Guarded by a flag so this only ever runs once per ledger.
+  if (!s._nonLiquidAssetsResetV5) {
+    s.nonLiquidAssets = [];
+    s._nonLiquidAssetsResetV5 = true;
+  }
+
+  if (!Array.isArray(s.pendingOrders)) s.pendingOrders = [];
+  s.pendingOrders = s.pendingOrders.map((o) => ({
+    ...o,
+    date: o.date || new Date().toISOString(),
+    paymentType: o.paymentType || (o.status === "paid" ? "prepaid" : "cod"),
+    delivered: !!o.delivered,
+  }));
+
+  if (!s.categoryBudget) s.categoryBudget = {};
+  if (!s.categorySpent) s.categorySpent = {};
+  Object.keys(s.categoryBudget).forEach((c) => { if (s.categorySpent[c] === undefined) s.categorySpent[c] = 0; });
+
+  // Monthly budget tracking: if this is a brand-new save, anchor to the
+  // current month (no history to archive yet).
+  if (!s.currentBudgetMonth) s.currentBudgetMonth = monthKey();
+  if (!Array.isArray(s.budgetHistory)) s.budgetHistory = [];
+
+  return s;
+}
+
+// Runs once per load: if the calendar has moved into a new month since the
+// budget was last opened, archive how much was saved (budget − spent) in
+// each category for the month that just ended, then reset this month's
+// spend so budgets start fresh. Categories added mid-month are included;
+// the budget amounts themselves are carried forward unchanged.
+function rollOverMonthIfNeeded(s) {
+  const nowKey = monthKey();
+  if (s.currentBudgetMonth === nowKey) return s;
+  const entries = {};
+  let totalSaved = 0;
+  Object.keys(s.categoryBudget).forEach((c) => {
+    const budget = Number(s.categoryBudget[c] || 0);
+    const spent = Number(s.categorySpent[c] || 0);
+    const saved = budget - spent;
+    entries[c] = { budget, spent, saved };
+    totalSaved += saved;
+  });
+  s.budgetHistory = [{ id: uid(), month: s.currentBudgetMonth, entries, totalSaved }, ...s.budgetHistory].slice(0, 24);
+  Object.keys(s.categorySpent).forEach((c) => { s.categorySpent[c] = 0; });
+  s.currentBudgetMonth = nowKey;
+  return s;
+}
+
+const PIE_COLORS = ["#C9A227", "#4FA37B", "#7CA6C9", "#C05746", "#9B7EDE", "#5FB8A8", "#D68C45"];
+
+function FinanceOS() {
+  const [state, setState] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saveErr, setSaveErr] = useState(false);
+  const [modal, setModal] = useState(null);
+  const [achModal, setAchModal] = useState(null);
+  const [budgetModal, setBudgetModal] = useState(null);
+  const [goalModal, setGoalModal] = useState(null);
+  const [payModal, setPayModal] = useState(null);
+  const [orderModal, setOrderModal] = useState(null);
+  const [accountModal, setAccountModal] = useState(null);
+  const [assetModal, setAssetModal] = useState(null);
+  const [returnDateModal, setReturnDateModal] = useState(null);
+  const [reportModal, setReportModal] = useState(false);
+  const [confirmModal, setConfirmModal] = useState(null); // { message, onConfirm }
+
+  // Claude artifacts run in a sandboxed iframe where window.confirm/alert/prompt
+  // are blocked, so calling them silently does nothing (this is why the delete
+  // buttons looked dead). Route every "are you sure?" through this instead.
+  const askConfirm = (message, onConfirm) => setConfirmModal({ message, onConfirm });
+  const [expandedLiab, setExpandedLiab] = useState({});
+  const [toast, setToast] = useState("");
+  const [backupBannerDismissed, setBackupBannerDismissed] = useState(false);
+  const fileInputRef = React.useRef(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await window.storage.get(STORAGE_KEY, false);
+        const loaded = res ? JSON.parse(res.value) : seedState();
+        const normalized = normalizeState(loaded);
+        const rolled = rollOverMonthIfNeeded(structuredClone(normalized));
+        setState(rolled);
+        if (rolled.currentBudgetMonth !== normalized.currentBudgetMonth || JSON.stringify(rolled.budgetHistory) !== JSON.stringify(normalized.budgetHistory)) {
+          window.storage.set(STORAGE_KEY, JSON.stringify(rolled), false).catch(() => {});
+        }
+      } catch (e) {
+        setState(seedState());
+      }
+      setLoading(false);
+    })();
+  }, []);
+
+  const persist = useCallback(async (next) => {
+    setState(next);
+    try {
+      const r = await window.storage.set(STORAGE_KEY, JSON.stringify(next), false);
+      setSaveErr(!r);
+    } catch (e) {
+      setSaveErr(true);
+    }
+  }, []);
+
+  const flash = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(""), 2200);
+  };
+
+  // Central write path: every mutation goes through here so achievement
+  // detection always runs against the freshest numbers, keeping the
+  // Achievements log, goals, and everything derived from them in sync.
+  const commit = useCallback((next) => {
+    if (next.savingsTarget > 0 && Number(next.savingsSaved || 0) >= next.savingsTarget && next.savingsAchievedFor !== next.savingsTarget) {
+      next.achievements = [
+        { id: uid(), type: "savings", title: "Savings goal achieved 🎯", detail: `Reached ${fmt(next.savingsTarget)} target`, date: new Date().toISOString() },
+        ...next.achievements,
+      ];
+      next.savingsAchievedFor = next.savingsTarget;
+    }
+    const efBal = Number(next.accounts["Emergency Fund"] || 0);
+    if (next.emergencyTarget > 0 && efBal >= next.emergencyTarget && next.emergencyAchievedFor !== next.emergencyTarget) {
+      next.achievements = [
+        { id: uid(), type: "emergency", title: "Emergency fund goal achieved 🛟", detail: `Reached ${fmt(next.emergencyTarget)} target`, date: new Date().toISOString() },
+        ...next.achievements,
+      ];
+      next.emergencyAchievedFor = next.emergencyTarget;
+    }
+    persist(next);
+  }, [persist]);
+
+  const categories = useMemo(() => (state ? Object.keys(state.categoryBudget) : []), [state]);
+
+  const daysSinceBackup = useMemo(() => {
+    if (!state || !state.lastBackupAt) return Infinity;
+    return Math.floor((Date.now() - new Date(state.lastBackupAt).getTime()) / 86400000);
+  }, [state?.lastBackupAt]);
+
+  const totals = useMemo(() => {
+    if (!state) return null;
+    // Liquid assets = every account the user has marked liquid (default)
+    // and that isn't frozen. Non-liquid assets are tracked separately below
+    // and are excluded from every total on this page.
+    const liquidAssets = (state.accountNames || []).reduce((a, name) => {
+      if (state.accountLiquid?.[name] === false) return a;
+      if (state.accountStatus?.[name] === "frozen") return a;
+      return a + Number(state.accounts[name] || 0);
+    }, 0);
+    const nonLiquidTotal = (state.nonLiquidAssets || []).reduce((a, x) => a + Number(x.expectedMarketValue || 0), 0);
+    const liabilitiesSum = state.liabilities.reduce((a, l) => a + liabRemaining(l), 0);
+    // Net Worth = Liquid Assets + Non-Liquid Assets (reference values) − Liabilities.
+    const netWorth = liquidAssets + nonLiquidTotal - liabilitiesSum;
+    const totalBudget = Object.values(state.categoryBudget).reduce((a, v) => a + Number(v || 0), 0);
+    const totalSpent = Object.values(state.categorySpent).reduce((a, v) => a + Number(v || 0), 0);
+    const remainingBudget = totalBudget - totalSpent; // "Probable Expense"
+    const totalBudgetedIncome = Number(state.receivedIncome || 0) + Number(state.expectedIncome || 0);
+    const efSaved = Number(state.accounts["Emergency Fund"] || 0);
+    const remainingEF = Number(state.emergencyTarget || 0) - efSaved;
+    const remainingSavings = Number(state.savingsTarget || 0) - Number(state.savingsSaved || 0);
+
+    // Expected Surplus After All Expense = Liquid Assets − Probable Expense − Monthly Saving Goal
+    const monthlySavingGoal = Number(state.savingsTarget || 0);
+    const surplus = liquidAssets - remainingBudget - monthlySavingGoal;
+
+    return {
+      liquidAssets, nonLiquidTotal, liabilitiesSum, netWorth, totalBudget, totalSpent, remainingBudget,
+      totalBudgetedIncome, efSaved, remainingEF, remainingSavings, surplus, monthlySavingGoal,
+    };
+  }, [state]);
+
+  const nonFrozenAccounts = useMemo(() => {
+    if (!state) return [];
+    return (state.accountNames || []).filter((a) => state.accountStatus?.[a] !== "frozen");
+  }, [state]);
+
+  const liquidAccountNames = useMemo(() => {
+    if (!state) return [];
+    return (state.accountNames || []).filter((a) => state.accountLiquid?.[a] !== false);
+  }, [state]);
+
+  const addTransaction = (tx) => {
+    const next = structuredClone(state);
+    const rec = { id: uid(), ...tx, date: tx.date ? new Date(tx.date).toISOString() : new Date().toISOString() };
+    next.transactions.unshift(rec);
+
+    if (tx.type === "income") {
+      if (tx.status === "received") {
+        next.accounts[tx.account] = (next.accounts[tx.account] || 0) + Number(tx.amount);
+        next.receivedIncome += Number(tx.amount);
+      } else {
+        next.expectedIncome += Number(tx.amount);
+      }
+    } else if (tx.type === "expense") {
+      next.accounts[tx.account] = (next.accounts[tx.account] || 0) - Number(tx.amount);
+      next.categorySpent[tx.category] = (next.categorySpent[tx.category] || 0) + Number(tx.amount);
+    } else if (tx.type === "transfer") {
+      next.accounts[tx.from] = (next.accounts[tx.from] || 0) - Number(tx.amount);
+      next.accounts[tx.to] = (next.accounts[tx.to] || 0) + Number(tx.amount);
+    }
+    commit(next);
+    flash("Transaction recorded");
+  };
+
+  // Reverses exactly what addTransaction / payLiability applied, then removes
+  // the record. Every branch mirrors its counterpart above so account
+  // balances, category spend, income totals, and liability progress all stay consistent.
+  const deleteTransaction = (txId) => {
+    const next = structuredClone(state);
+    const idx = next.transactions.findIndex((t) => t.id === txId);
+    if (idx === -1) return;
+    const t = next.transactions[idx];
+
+    if (t.type === "income") {
+      if (t.status === "received") {
+        next.accounts[t.account] = (next.accounts[t.account] || 0) - Number(t.amount);
+        next.receivedIncome = Number(next.receivedIncome || 0) - Number(t.amount);
+      } else {
+        next.expectedIncome = Number(next.expectedIncome || 0) - Number(t.amount);
+      }
+    } else if (t.type === "expense") {
+      next.accounts[t.account] = (next.accounts[t.account] || 0) + Number(t.amount);
+      next.categorySpent[t.category] = (next.categorySpent[t.category] || 0) - Number(t.amount);
+    } else if (t.type === "transfer") {
+      next.accounts[t.from] = (next.accounts[t.from] || 0) + Number(t.amount);
+      next.accounts[t.to] = (next.accounts[t.to] || 0) - Number(t.amount);
+    } else if (t.type === "liability_payment") {
+      next.accounts[t.account] = (next.accounts[t.account] || 0) + Number(t.amount);
+      const l = next.liabilities.find((x) => x.id === t.liabilityId);
+      if (l) {
+        l.paid = Math.max(0, Number(l.paid || 0) - Number(t.amount));
+        l.payments = (l.payments || []).filter((p) => p.id !== t.paymentId);
+      }
+    }
+
+    next.transactions.splice(idx, 1);
+    commit(next);
+    flash("Transaction deleted");
+  };
+
+  const saveBudget = ({ category, newCategoryName, amount, icon }) => {
+    const next = structuredClone(state);
+    const name = newCategoryName ? newCategoryName.trim() : category;
+    if (!name) return;
+    const isNew = !(name in next.categoryBudget);
+    next.categoryBudget[name] = Number(amount) || 0;
+    if (next.categorySpent[name] === undefined) next.categorySpent[name] = 0;
+    if (icon) next.categoryIcons[name] = icon;
+    commit(next);
+    flash(isNew ? "Budget category added" : "Budget updated");
+  };
+
+  const saveGoal = (type, updates) => {
+    const next = structuredClone(state);
+    if (type === "savings") {
+      if (updates.target !== undefined) next.savingsTarget = Number(updates.target) || 0;
+      if (updates.saved !== undefined) next.savingsSaved = Number(updates.saved) || 0;
+    } else if (type === "emergency") {
+      if (updates.target !== undefined) next.emergencyTarget = Number(updates.target) || 0;
+    }
+    commit(next);
+    flash("Goal updated");
+  };
+
+  const payLiability = (liabilityId, { amount, date, account, note }) => {
+    const next = structuredClone(state);
+    const l = next.liabilities.find((x) => x.id === liabilityId);
+    if (!l) return;
+    const amt = Math.min(Number(amount) || 0, liabRemaining(l));
+    if (amt <= 0) return;
+    const payDate = date ? new Date(date).toISOString() : new Date().toISOString();
+    l.payments = l.payments || [];
+    const paymentId = uid();
+    l.payments.unshift({ id: paymentId, amount: amt, date: payDate, account, note });
+    l.paid = Number(l.paid || 0) + amt;
+    next.accounts[account] = (next.accounts[account] || 0) - amt;
+    next.transactions.unshift({
+      id: uid(), type: "liability_payment", creditor: l.creditor, liabilityId, paymentId, amount: amt,
+      account, description: note || `Payment to ${l.creditor}`, date: payDate,
+    });
+    if (liabRemaining(l) <= 0.0001) {
+      next.achievements.unshift({
+        id: uid(), type: "liability", title: `Liability settled 🎉 — ${l.creditor}`,
+        detail: `Paid off ${fmt(l.amount)} in full`, date: payDate,
+      });
+    }
+    commit(next);
+    flash(liabRemaining(l) <= 0.0001 ? "Liability fully settled 🎉" : "Payment recorded");
+  };
+
+  const updateReturnDate = (liabilityId, value) => {
+    const next = structuredClone(state);
+    const l = next.liabilities.find((x) => x.id === liabilityId);
+    if (!l) return;
+    l.returnDate = value || "Anytime";
+    commit(next);
+    flash("Return date updated");
+  };
+
+  const addOrder = ({ item, amount, status, note, date, category, account, paymentType }) => {
+    const next = structuredClone(state);
+    const orderDate = date ? new Date(date).toISOString() : new Date().toISOString();
+    const order = { id: uid(), item, amount: Number(amount) || 0, status, note, date: orderDate, paymentType: paymentType || (status === "paid" ? "prepaid" : "cod"), delivered: false };
+    if (status === "paid") {
+      order.category = category;
+      order.account = account;
+      next.accounts[account] = (next.accounts[account] || 0) - Number(amount);
+      next.categorySpent[category] = (next.categorySpent[category] || 0) + Number(amount);
+      next.transactions.unshift({
+        id: uid(), type: "expense", category, account, amount: Number(amount),
+        description: item, date: orderDate,
+      });
+    }
+    next.pendingOrders.unshift(order);
+    commit(next);
+    flash("Order added");
+  };
+
+  // Marking an order paid always syncs with the main ledger: it deducts the
+  // paying account, adds to that category's spend, and logs a matching
+  // transaction — the same source everything else on the page reads from.
+  const markOrderPaid = (orderId, { category, account }) => {
+    const next = structuredClone(state);
+    const o = next.pendingOrders.find((x) => x.id === orderId);
+    if (!o || o.status === "paid") return;
+    o.status = "paid";
+    o.category = category;
+    o.account = account;
+    next.accounts[account] = (next.accounts[account] || 0) - Number(o.amount);
+    next.categorySpent[category] = (next.categorySpent[category] || 0) + Number(o.amount);
+    next.transactions.unshift({
+      id: uid(), type: "expense", category, account, amount: Number(o.amount),
+      description: o.item, date: new Date().toISOString(),
+    });
+    commit(next);
+    flash("Order marked paid");
+  };
+
+  const toggleOrderDelivered = (orderId) => {
+    const next = structuredClone(state);
+    const o = next.pendingOrders.find((x) => x.id === orderId);
+    if (!o) return;
+    o.delivered = !o.delivered;
+    commit(next);
+    flash(o.delivered ? "Marked delivered" : "Marked not delivered");
+  };
+
+  const removeOrder = (orderId) => {
+    const next = structuredClone(state);
+    next.pendingOrders = next.pendingOrders.filter((o) => o.id !== orderId);
+    commit(next);
+    flash("Order removed");
+  };
+
+  const addAchievement = (title, detail) => {
+    const next = structuredClone(state);
+    next.achievements.unshift({ id: uid(), type: "manual", title, detail, date: new Date().toISOString() });
+    commit(next);
+    flash("Achievement added");
+  };
+
+  const addAccount = ({ name, amount, liquid }) => {
+    const trimmed = (name || "").trim();
+    if (!trimmed) return;
+    const next = structuredClone(state);
+    if (!Array.isArray(next.accountNames)) next.accountNames = [];
+    if (next.accountNames.includes(trimmed)) { flash("An account with that name already exists"); return; }
+    next.accountNames.push(trimmed);
+    next.accounts[trimmed] = Number(amount) || 0;
+    next.accountLiquid = { ...next.accountLiquid, [trimmed]: liquid !== false };
+    commit(next);
+    flash("Account added");
+  };
+
+  const deleteAccount = (name) => {
+    const next = structuredClone(state);
+    next.accountNames = (next.accountNames || []).filter((n) => n !== name);
+    delete next.accounts[name];
+    if (next.accountLiquid) delete next.accountLiquid[name];
+    if (next.accountStatus) delete next.accountStatus[name];
+    commit(next);
+    flash("Account deleted");
+  };
+
+  const addNonLiquidAsset = ({ name, category, expectedMarketValue }) => {
+    const trimmed = (name || "").trim();
+    if (!trimmed) return;
+    const next = structuredClone(state);
+    if (!Array.isArray(next.nonLiquidAssets)) next.nonLiquidAssets = [];
+    next.nonLiquidAssets.unshift({ id: uid(), name: trimmed, category: category || "Other", expectedMarketValue: Number(expectedMarketValue) || 0 });
+    commit(next);
+    flash("Non-liquid asset added");
+  };
+
+  const deleteNonLiquidAsset = (id) => {
+    const next = structuredClone(state);
+    next.nonLiquidAssets = (next.nonLiquidAssets || []).filter((a) => a.id !== id);
+    commit(next);
+    flash("Non-liquid asset removed");
+  };
+
+  // Manual trigger for the same rollover that runs automatically when a new
+  // month is detected on load — lets the person close out the current
+  // month's budget savings on demand instead of waiting for the calendar.
+  const closeMonthNow = () => {
+    const next = structuredClone(state);
+    const entries = {};
+    let totalSaved = 0;
+    Object.keys(next.categoryBudget).forEach((c) => {
+      const budget = Number(next.categoryBudget[c] || 0);
+      const spent = Number(next.categorySpent[c] || 0);
+      const saved = budget - spent;
+      entries[c] = { budget, spent, saved };
+      totalSaved += saved;
+    });
+    next.budgetHistory = [{ id: uid(), month: next.currentBudgetMonth, entries, totalSaved }, ...next.budgetHistory].slice(0, 24);
+    Object.keys(next.categorySpent).forEach((c) => { next.categorySpent[c] = 0; });
+    next.currentBudgetMonth = monthKey();
+    commit(next);
+    flash("Month closed — savings archived");
+  };
+
+  const [driveClientId, setDriveClientId] = useState("");
+  const [driveToken, setDriveToken] = useState("");
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveModalOpen, setDriveModalOpen] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await window.storage.get("finance-os-google-client-id", false);
+        if (res && res.value) setDriveClientId(res.value);
+      } catch (e) {}
+    })();
+  }, []);
+
+  const saveDriveClientId = async (id) => {
+    setDriveClientId(id);
+    setDriveModalOpen(false);
+    try { await window.storage.set("finance-os-google-client-id", id, false); } catch (e) {}
+    if (id) flash("Google Drive connected — tap Backup to Google Drive");
+  };
+
+  // Shared by every backup path (share sheet, plain download, Drive upload)
+  // so "last backup" tracking and the file itself stay identical everywhere.
+  const makeBackupBlob = () => {
+    const payload = JSON.stringify(state, null, 2);
+    const stamp = new Date().toISOString().slice(0, 10);
+    return { blob: new Blob([payload], { type: "application/json" }), filename: `finance-os-backup-${stamp}.json` };
+  };
+
+  const exportBackup = () => {
+    try {
+      const { blob, filename } = makeBackupBlob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      commit({ ...state, lastBackupAt: new Date().toISOString() });
+      flash("Backup downloaded — save it to Drive, Dropbox, etc.");
+    } catch (e) {
+      flash("Couldn't export backup");
+    }
+  };
+
+  // Opens the device's native share sheet (Drive, Dropbox, email, WhatsApp,
+  // whatever's installed) so the person picks the destination themselves.
+  // Falls back to a plain download on browsers without Web Share file support.
+  const shareBackup = async () => {
+    const { blob, filename } = makeBackupBlob();
+    let file;
+    try { file = new File([blob], filename, { type: "application/json" }); } catch (e) { file = null; }
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: "SKC Finance Backup", text: "Ledger backup" });
+        commit({ ...state, lastBackupAt: new Date().toISOString() });
+        return;
+      } catch (e) {
+        if (e && e.name === "AbortError") return; // user cancelled the share sheet, don't nag
+      }
+    }
+    exportBackup();
+  };
+
+  const doUploadToDrive = async (token) => {
+    setDriveBusy(true);
+    try {
+      const { blob, filename } = makeBackupBlob();
+      const metadata = { name: filename, mimeType: "application/json" };
+      const form = new FormData();
+      form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+      form.append("file", blob);
+      const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+      if (!res.ok) throw new Error("Upload failed: " + res.status);
+      commit({ ...state, lastBackupAt: new Date().toISOString() });
+      flash("Backed up to Google Drive");
+    } catch (e) {
+      setDriveToken(""); // token may have expired/been revoked — force a fresh consent next time
+      flash("Couldn't back up to Google Drive");
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const backupToGoogleDrive = () => {
+    if (!driveClientId) { setDriveModalOpen(true); return; }
+    if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+      flash("Google sign-in isn't ready — check your connection and try again");
+      return;
+    }
+    if (driveToken) { doUploadToDrive(driveToken); return; }
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: driveClientId,
+      scope: "https://www.googleapis.com/auth/drive.file",
+      callback: (resp) => {
+        if (resp && resp.access_token) { setDriveToken(resp.access_token); doUploadToDrive(resp.access_token); }
+        else flash("Google sign-in failed");
+      },
+    });
+    client.requestAccessToken();
+  };
+
+  const triggerImport = () => fileInputRef.current?.click();
+
+  const REPORT_PERIODS = {
+    week: { label: "Past Week", days: 7 },
+    month: { label: "Past Month", days: 30 },
+    "3month": { label: "Past 3 Months", days: 90 },
+    "6month": { label: "Past 6 Months", days: 180 },
+    "1year": { label: "Past Year", days: 365 },
+  };
+
+  const buildReportData = (periodKey) => {
+    const { days, label } = REPORT_PERIODS[periodKey];
+    const cutoff = Date.now() - days * 86400000;
+    const txs = state.transactions.filter((t) => new Date(t.date).getTime() >= cutoff);
+    const incomeTx = txs.filter((t) => t.type === "income");
+    const expenseTx = txs.filter((t) => t.type === "expense");
+    const transferTx = txs.filter((t) => t.type === "transfer");
+    const liabPayTx = txs.filter((t) => t.type === "liability_payment");
+    const totalIncomeReceived = incomeTx.filter((t) => t.status === "received").reduce((a, t) => a + Number(t.amount), 0);
+    const totalIncomeExpected = incomeTx.filter((t) => t.status !== "received").reduce((a, t) => a + Number(t.amount), 0);
+    const totalExpense = expenseTx.reduce((a, t) => a + Number(t.amount), 0);
+    const totalLiabPay = liabPayTx.reduce((a, t) => a + Number(t.amount), 0);
+    const netCashFlow = totalIncomeReceived - totalExpense - totalLiabPay;
+    const byCategory = {};
+    expenseTx.forEach((t) => { byCategory[t.category] = (byCategory[t.category] || 0) + Number(t.amount); });
+    const achievementsInPeriod = state.achievements.filter((a) => new Date(a.date).getTime() >= cutoff);
+    return { periodKey, label, days, cutoff, txs, incomeTx, expenseTx, transferTx, liabPayTx, totalIncomeReceived, totalIncomeExpected, totalExpense, totalLiabPay, netCashFlow, byCategory, achievementsInPeriod };
+  };
+
+  const buildReportHtml = (data) => {
+    const rangeStart = new Date(data.cutoff).toLocaleDateString();
+    const rangeEnd = new Date().toLocaleDateString();
+    const rows = (arr, mapper) => arr.map(mapper).join("") || `<tr><td colspan="4" style="color:#888;padding:8px;">None in this period</td></tr>`;
+    const catRows = Object.entries(data.byCategory).sort((a, b) => b[1] - a[1])
+      .map(([c, v]) => `<tr><td style="padding:6px 8px;border-bottom:1px solid #eee;">${escapeHtml(catIcon(state, c))} ${escapeHtml(c)}</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${escapeHtml(fmt(v))}</td></tr>`).join("")
+      || `<tr><td colspan="2" style="color:#888;padding:8px;">No expenses recorded</td></tr>`;
+    const txRows = rows(data.txs, (t) => {
+      const desc = t.type === "income" ? (t.source || "Income")
+        : t.type === "expense" ? (t.description || t.category)
+        : t.type === "liability_payment" ? `Payment to ${t.creditor}`
+        : `Transfer: ${t.from} → ${t.to}`;
+      const sign = (t.type === "expense" || t.type === "liability_payment") ? "−" : t.type === "income" ? "+" : "";
+      return `<tr>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;">${new Date(t.date).toLocaleDateString()}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-transform:capitalize;">${escapeHtml(t.type.replace("_", " "))}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;">${escapeHtml(desc)}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${sign}${escapeHtml(fmt(t.amount))}</td>
+      </tr>`;
+    });
+    const liabRows = state.liabilities.map((l) => `<tr>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;">${escapeHtml(l.creditor)}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${escapeHtml(fmt(l.amount))}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${escapeHtml(fmt(l.paid || 0))}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${escapeHtml(fmt(liabRemaining(l)))}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;">${escapeHtml(LOAN_STATUS_LABEL[liabStatus(l)])}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;">${escapeHtml(l.returnDate || "Anytime")}</td>
+      </tr>`).join("") || `<tr><td colspan="6" style="color:#888;padding:8px;">No liabilities recorded</td></tr>`;
+    const achRows = rows(data.achievementsInPeriod, (a) => `<tr>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;">${new Date(a.date).toLocaleDateString()}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #eee;">${escapeHtml(a.title)}${a.detail ? " — " + escapeHtml(a.detail) : ""}</td>
+      </tr>`);
+
+    return `
+      <div style="font-family:Georgia,serif;color:#1a1a1a;max-width:800px;margin:0 auto;padding:24px;">
+        <h1 style="font-size:22px;margin:0 0 2px;">SKC Finance — Financial Report</h1>
+        <div style="font-size:13px;color:#555;margin-bottom:18px;">${escapeHtml(data.label)} · ${rangeStart} – ${rangeEnd} · Generated ${new Date().toLocaleString()}</div>
+
+        <h2 style="font-size:16px;border-bottom:2px solid #333;padding-bottom:4px;">Summary</h2>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;">
+          <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;">Income Received (period)</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${fmt(data.totalIncomeReceived)}</td></tr>
+          <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;">Income Expected (period)</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${fmt(data.totalIncomeExpected)}</td></tr>
+          <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;">Total Expenses (period)</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${fmt(data.totalExpense)}</td></tr>
+          <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;">Loan Payments Made (period)</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${fmt(data.totalLiabPay)}</td></tr>
+          <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;font-weight:bold;">Net Cash Flow (period)</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:bold;">${fmt(data.netCashFlow)}</td></tr>
+          <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;">Liquid Assets (as of today)</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${fmt(totals.liquidAssets)}</td></tr>
+          <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;">Net Worth (as of today)</td><td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;">${fmt(totals.netWorth)}</td></tr>
+          <tr><td style="padding:6px 8px;">Expected Surplus After All Expense</td><td style="padding:6px 8px;text-align:right;">${fmt(totals.surplus)}</td></tr>
+        </table>
+
+        <h2 style="font-size:16px;border-bottom:2px solid #333;padding-bottom:4px;">Spending by Category (period)</h2>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;">${catRows}</table>
+
+        <h2 style="font-size:16px;border-bottom:2px solid #333;padding-bottom:4px;">Liabilities Snapshot (as of today)</h2>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;">
+          <tr style="font-weight:bold;"><td style="padding:6px 8px;">Creditor</td><td style="padding:6px 8px;text-align:right;">Amount</td><td style="padding:6px 8px;text-align:right;">Paid</td><td style="padding:6px 8px;text-align:right;">Remaining</td><td style="padding:6px 8px;">Loan Status</td><td style="padding:6px 8px;">Return Date</td></tr>
+          ${liabRows}
+        </table>
+
+        <h2 style="font-size:16px;border-bottom:2px solid #333;padding-bottom:4px;">Transactions (period)</h2>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;">
+          <tr style="font-weight:bold;"><td style="padding:6px 8px;">Date</td><td style="padding:6px 8px;">Type</td><td style="padding:6px 8px;">Description</td><td style="padding:6px 8px;text-align:right;">Amount</td></tr>
+          ${txRows}
+        </table>
+
+        <h2 style="font-size:16px;border-bottom:2px solid #333;padding-bottom:4px;">Achievements (period)</h2>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;">${achRows}</table>
+      </div>`;
+  };
+
+  const downloadReport = (periodKey, format) => {
+    const data = buildReportData(periodKey);
+    const bodyHtml = buildReportHtml(data);
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (format === "pdf") {
+      const win = window.open("", "_blank");
+      if (!win) { flash("Popup blocked — allow popups to generate the PDF"); return; }
+      win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Financial Report</title></head><body>${bodyHtml}<script>window.onload = () => setTimeout(() => window.print(), 200);<\/script></body></html>`);
+      win.document.close();
+      flash("Opened print view — choose \"Save as PDF\" in the print dialog");
+    } else {
+      const full = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>Financial Report</title></head><body>${bodyHtml}</body></html>`;
+      const blob = new Blob(["\ufeff", full], { type: "application/msword" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `skc-finance-report-${periodKey}-${stamp}.doc`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      flash("Word report downloaded");
+    }
+  };
+
+  const importBackup = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (!parsed || typeof parsed !== "object" || !parsed.accounts || !parsed.transactions) {
+          flash("That file doesn't look like a Finance OS backup");
+          return;
+        }
+        commit(normalizeState(parsed));
+        flash("Backup restored");
+      } catch (err) {
+        flash("Couldn't read that file");
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
+
+  if (loading || !state) {
+    return (
+      <div style={{ minHeight: "100vh", background: "#0F1B1A", display: "flex", alignItems: "center", justifyContent: "center", color: "#EDEBE3", fontFamily: "IBM Plex Sans, sans-serif" }}>
+        Loading ledger…
+      </div>
+    );
+  }
+
+  const pieData = liquidAccountNames
+    .filter((name) => state.accountStatus?.[name] !== "frozen")
+    .map((name) => ({ name, value: Number(state.accounts[name] || 0) }))
+    .filter((d) => d.value > 0);
+  const allAccountNames = state.accountNames || [];
+
+  return (
+    <div className="fos-root">
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap');
+        .fos-root { background:#0F1B1A; min-height:100vh; color:#EDEBE3; font-family:'Inter',sans-serif; padding:20px 16px 60px; }
+        .fos-h1 { font-family:'Fraunces',serif; font-weight:600; font-size:26px; letter-spacing:-0.01em; margin:0; }
+        .fos-eyebrow { font-family:'IBM Plex Mono',monospace; font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:#C9A227; margin:0 0 4px; }
+        .fos-stamp { display:inline-flex; align-items:center; gap:6px; border:1px solid #4FA37B; color:#4FA37B; font-family:'IBM Plex Mono',monospace; font-size:11px; padding:4px 10px; border-radius:100px; letter-spacing:.05em; }
+        .fos-card { background:#16241F; border:1px solid #26362F; border-radius:14px; padding:16px; }
+        .fos-num { font-family:'IBM Plex Mono',monospace; font-variant-numeric:tabular-nums; }
+        .fos-label { font-size:12px; color:#9CA9A2; margin-bottom:6px; display:flex; align-items:center; justify-content:space-between; }
+        .fos-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+        .fos-row { display:flex; justify-content:space-between; align-items:center; padding:9px 0; border-bottom:1px solid #223129; font-size:14px; gap:10px; }
+        .fos-row:last-child { border-bottom:none; }
+        .fos-btn { display:flex; align-items:center; justify-content:center; gap:6px; background:#C9A227; color:#0F1B1A; font-weight:600; border:none; border-radius:10px; padding:11px; font-size:14px; font-family:'Inter',sans-serif; cursor:pointer; }
+        .fos-btn.secondary { background:transparent; border:1px solid #3A4A42; color:#EDEBE3; }
+        .fos-btn.tiny { padding:6px 10px; font-size:12px; border-radius:8px; }
+        .fos-iconbtn { background:none; border:none; color:#9CA9A2; cursor:pointer; display:flex; align-items:center; padding:2px; }
+        .fos-section-title { font-family:'Fraunces',serif; font-size:16px; font-weight:600; margin:26px 0 10px; display:flex; align-items:center; justify-content:space-between; }
+        .fos-modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:flex-end; justify-content:center; z-index:50; }
+        .fos-modal { background:#16241F; border-top:1px solid #2C3D35; border-radius:20px 20px 0 0; padding:20px 18px 28px; width:100%; max-width:480px; max-height:85vh; overflow-y:auto; }
+        .fos-input, .fos-select { width:100%; background:#0F1B1A; border:1px solid #2C3D35; color:#EDEBE3; padding:10px 12px; border-radius:9px; font-size:14px; margin-top:4px; font-family:'Inter',sans-serif; }
+        .fos-field { margin-bottom:12px; }
+        .fos-toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#4FA37B; color:#0F1B1A; padding:9px 16px; border-radius:100px; font-size:13px; font-weight:600; z-index:60; }
+        .fos-frozen { color:#7CA6C9; font-style:italic; font-size:13px; }
+        .fos-badge { font-size:11px; padding:2px 8px; border-radius:100px; font-family:'IBM Plex Mono',monospace; }
+        .fos-badge.settled { background:rgba(79,163,123,.15); color:#4FA37B; }
+        .fos-badge.partial { background:rgba(201,162,39,.15); color:#C9A227; }
+        .fos-badge.outstanding { background:rgba(192,87,70,.15); color:#C05746; }
+        .fos-tab { display:flex; gap:6px; margin-bottom:12px; }
+        .fos-tab button { flex:1; padding:8px; border-radius:8px; border:1px solid #2C3D35; background:transparent; color:#9CA9A2; font-size:12px; cursor:pointer; }
+        .fos-tab button.active { background:#C9A227; color:#0F1B1A; border-color:#C9A227; font-weight:600; }
+        .fos-budget-item { padding:10px 0; border-bottom:1px solid #223129; cursor:pointer; }
+        .fos-budget-item:last-child { border-bottom:none; }
+        .fos-budget-top { display:flex; justify-content:space-between; align-items:center; font-size:14px; margin-bottom:6px; }
+        .fos-budget-track { height:6px; border-radius:4px; background:#0F1B1A; overflow:hidden; }
+        .fos-budget-fill { height:100%; border-radius:4px; }
+        .fos-budget-meta { display:flex; justify-content:space-between; font-size:11.5px; color:#9CA9A2; margin-top:5px; }
+        .fos-period-tab { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:10px; }
+        .fos-period-tab button { padding:9px 4px; border-radius:8px; border:1px solid #2C3D35; background:transparent; color:#9CA9A2; font-size:12px; cursor:pointer; }
+        .fos-period-tab button.active { background:#C9A227; color:#0F1B1A; border-color:#C9A227; font-weight:600; }
+      `}</style>
+
+      {toast && <div className="fos-toast">{toast}</div>}
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 18 }}>
+        <div>
+          <p className="fos-eyebrow">Ledger — {new Date().toLocaleString("en-US", { month: "long", year: "numeric" })}</p>
+          <h1 className="fos-h1">SKC Finance</h1>
+        </div>
+        <span className="fos-stamp"><ShieldCheck size={13} /> Reconciled</span>
+      </div>
+      {saveErr && (
+        <div style={{ color: "#C05746", fontSize: 12, marginBottom: 6, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+          <span>Couldn't save — your last change may not persist. Export a backup now so you don't lose it.</span>
+          <button className="fos-btn tiny" onClick={exportBackup}><Download size={12} /> Export Backup</button>
+        </div>
+      )}
+      {!saveErr && daysSinceBackup >= 7 && !backupBannerDismissed && (
+        <div style={{ color: "#C9A227", fontSize: 12, marginBottom: 6, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+          <span>{daysSinceBackup === Infinity ? "You haven't downloaded a backup yet." : `It's been ${daysSinceBackup} days since your last backup.`} Worth exporting a copy for safekeeping.</span>
+          <span style={{ display: "flex", gap: 6 }}>
+            <button className="fos-btn tiny" onClick={exportBackup}><Download size={12} /> Export Backup</button>
+            <button className="fos-btn tiny secondary" onClick={() => setBackupBannerDismissed(true)}>Dismiss</button>
+          </span>
+        </div>
+      )}
+
+      <input ref={fileInputRef} type="file" accept="application/json" style={{ display: "none" }} onChange={importBackup} />
+
+      <div className="fos-grid">
+        <div className="fos-card">
+          <div className="fos-label">Net Worth</div>
+          <div className="fos-num" style={{ fontSize: 20, fontWeight: 600 }}>{fmt(totals.netWorth)}</div>
+        </div>
+        <div className="fos-card">
+          <div className="fos-label">Expected Surplus After All Expense</div>
+          <div className="fos-num" style={{ fontSize: 20, fontWeight: 600, color: totals.surplus >= 0 ? "#4FA37B" : "#C05746" }}>{fmt(totals.surplus)}</div>
+        </div>
+        <div className="fos-card">
+          <div className="fos-label">Probable Expense</div>
+          <div className="fos-num" style={{ fontSize: 18 }}>{fmt(totals.remainingBudget)}</div>
+        </div>
+        <div className="fos-card">
+          <div className="fos-label">Liquid Assets</div>
+          <div className="fos-num" style={{ fontSize: 18 }}>{fmt(totals.liquidAssets)}</div>
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginTop: 14 }}>
+        <button className="fos-btn" onClick={() => setModal("income")}><TrendingUp size={15} /> Income</button>
+        <button className="fos-btn" style={{ background: "#C05746" }} onClick={() => setModal("expense")}><TrendingDown size={15} /> Expense</button>
+        <button className="fos-btn secondary" onClick={() => setModal("transfer")}><ArrowRightLeft size={15} /> Transfer</button>
+      </div>
+
+      <div className="fos-section-title">💧 Current Liquid Assets</div>
+      <div className="fos-card" style={{ padding: "18px 16px 20px" }}>
+        <div style={{ fontSize: 12, color: "#9CA9A2", marginBottom: 10 }}>Distribution of your liquid assets</div>
+        <div style={{ height: 230 }}>
+          <SimpleDonutChart data={pieData} colors={PIE_COLORS} formatValue={fmt} />
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", rowGap: 16, columnGap: 8, marginTop: 14 }}>
+          {pieData.map((d, i) => (
+            <div key={d.name} style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+              <div style={{ width: 3, borderRadius: 2, background: PIE_COLORS[i % PIE_COLORS.length], alignSelf: "stretch", minHeight: 34 }} />
+              <div>
+                <div style={{ fontSize: 12, color: "#9CA9A2", marginBottom: 2 }}>{d.name}</div>
+                <div className="fos-num" style={{ fontSize: 15, fontWeight: 600 }}>{fmt(d.value)}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="fos-section-title">📊 Financial Summary</div>
+      <div className="fos-card">
+        <div className="fos-row"><span>💧 Liquid Assets</span><span className="fos-num">{fmt(totals.liquidAssets)}</span></div>
+        <div className="fos-row"><span>📦 Non-Liquid Assets</span><span className="fos-num">{fmt(totals.nonLiquidTotal)}</span></div>
+        <div className="fos-row"><span>💳 Liabilities</span><span className="fos-num">{fmt(totals.liabilitiesSum)}</span></div>
+        <div className="fos-row" style={{ fontWeight: 600 }}><span>📈 Net Worth</span><span className="fos-num">{fmt(totals.netWorth)}</span></div>
+      </div>
+      <div style={{ fontSize: 11, color: "#586961", margin: "6px 2px 0" }}>Net Worth = Liquid Assets + Non-Liquid Assets − Liabilities. Non-liquid assets are still excluded from Expected Surplus, since that formula only looks at money already on hand.</div>
+
+      <div className="fos-section-title">
+        <span>💳 All Account Status</span>
+        <button className="fos-iconbtn" onClick={() => setAccountModal("new")} title="Add account"><Plus size={18} /></button>
+      </div>
+      <div className="fos-card">
+        {allAccountNames.length === 0 && <div style={{ fontSize: 13, color: "#9CA9A2" }}>No accounts yet.</div>}
+        {allAccountNames.map((name) => (
+          <div className="fos-row" key={name}>
+            <span>{ACCOUNT_ICON[name] || "🏦"} {ACCOUNT_LABEL[name] || name}{state.accountLiquid?.[name] === false && <span style={{ fontSize: 10, color: "#9CA9A2" }}> · non-liquid</span>}</span>
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {state.accountStatus?.[name] === "frozen"
+                ? <span className="fos-frozen">Frozen</span>
+                : <span className="fos-num">{fmt(state.accounts[name])}</span>}
+              <button className="fos-iconbtn" title="Delete account" onClick={() => askConfirm(`Delete account "${name}"? This won't affect past transactions.`, () => deleteAccount(name))}>
+                <Trash2 size={13} />
+              </button>
+            </span>
+          </div>
+        ))}
+        <button className="fos-btn secondary" style={{ width: "100%", marginTop: 12 }} onClick={() => setAccountModal("new")}>
+          <Plus size={15} /> Add Account
+        </button>
+      </div>
+
+      <div className="fos-section-title">
+        <span>📦 Non-Liquid Assets</span>
+        <button className="fos-iconbtn" onClick={() => setAssetModal("new")} title="Add non-liquid asset"><Plus size={18} /></button>
+      </div>
+      <div className="fos-card">
+        <div style={{ fontSize: 11, color: "#586961", marginBottom: 10 }}>Counted in Net Worth, but not in Liquid Assets or Expected Surplus (money you can't spend right now).</div>
+        {(state.nonLiquidAssets || []).length === 0 && <div style={{ fontSize: 13, color: "#9CA9A2" }}>No non-liquid assets recorded.</div>}
+        {(state.nonLiquidAssets || []).map((a) => (
+          <div className="fos-row" key={a.id}>
+            <span style={{ display: "flex", flexDirection: "column" }}>
+              <span>{a.name}</span>
+              <span style={{ fontSize: 11, color: "#9CA9A2" }}>{a.category}</span>
+            </span>
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className="fos-num">{fmt(a.expectedMarketValue)}</span>
+              <button className="fos-iconbtn" title="Delete asset" onClick={() => askConfirm(`Remove "${a.name}"?`, () => deleteNonLiquidAsset(a.id))}>
+                <Trash2 size={13} />
+              </button>
+            </span>
+          </div>
+        ))}
+        {(state.nonLiquidAssets || []).length > 0 && (
+          <div className="fos-row" style={{ fontWeight: 600 }}><span>Total Expected Market Value</span><span className="fos-num">{fmt(totals.nonLiquidTotal)}</span></div>
+        )}
+        <button className="fos-btn secondary" style={{ width: "100%", marginTop: 12 }} onClick={() => setAssetModal("new")}>
+          <Plus size={15} /> Add Non-Liquid Asset
+        </button>
+      </div>
+
+      <div className="fos-section-title">📋 Budget Summary</div>
+      <div className="fos-card">
+        <div className="fos-row"><span>💸 Total Budget</span><span className="fos-num">{fmt(totals.totalBudget)}</span></div>
+        <div className="fos-row"><span>💳 Spent Already</span><span className="fos-num">{fmt(totals.totalSpent)}</span></div>
+        <div className="fos-row"><span>📋 Probable Expense</span><span className="fos-num">{fmt(totals.remainingBudget)}</span></div>
+      </div>
+      <div style={{ fontSize: 11, color: "#586961", margin: "6px 2px 0" }}>Auto-totalled from every category budget below — edit a category and this updates itself.</div>
+
+      <div className="fos-section-title">
+        <span>💼 Budget</span>
+        <button className="fos-iconbtn" onClick={() => setBudgetModal({ mode: "new" })} title="Add budget category"><Plus size={18} /></button>
+      </div>
+      <div className="fos-card">
+        {categories.length === 0 && <div style={{ fontSize: 13, color: "#9CA9A2" }}>No budget categories yet.</div>}
+        {categories.map((c) => {
+          const b = state.categoryBudget[c] || 0;
+          const s = state.categorySpent[c] || 0;
+          const left = b - s;
+          const pct = b > 0 ? Math.min(100, (s / b) * 100) : s > 0 ? 100 : 0;
+          const over = left < 0;
+          return (
+            <div className="fos-budget-item" key={c} onClick={() => setBudgetModal({ mode: "edit", category: c })}>
+              <div className="fos-budget-top">
+                <span>{catIcon(state, c)} {c}</span>
+                <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span className="fos-num" style={{ fontSize: 13, color: over ? "#C05746" : "#4FA37B" }}>{over ? "−" : ""}{fmt(Math.abs(left))}</span>
+                  <Pencil size={12} color="#586961" />
+                </span>
+              </div>
+              <div className="fos-budget-track">
+                <div className="fos-budget-fill" style={{ width: `${pct}%`, background: over ? "#C05746" : pct > 85 ? "#C9A227" : "#4FA37B" }} />
+              </div>
+              <div className="fos-budget-meta">
+                <span>{fmt(s)} spent of {fmt(b)}</span>
+                <span>{over ? `${fmt(Math.abs(left))} over budget` : `${fmt(left)} saved so far`}</span>
+              </div>
+            </div>
+          );
+        })}
+        <button className="fos-btn secondary" style={{ width: "100%", marginTop: 12 }} onClick={() => setBudgetModal({ mode: "new" })}>
+          <Plus size={15} /> Add / Edit Budget Category
+        </button>
+      </div>
+
+      <div className="fos-section-title">
+        <span>🗓️ Monthly Savings History</span>
+        <button className="fos-iconbtn" onClick={() => askConfirm(`Close out ${monthLabel(state.currentBudgetMonth)} now and archive per-category savings? This resets this month's "spent" back to 0 (budgets stay the same).`, closeMonthNow)} title="Close this month now">
+          <Archive size={16} />
+        </button>
+      </div>
+      <div className="fos-card">
+        <div style={{ fontSize: 11, color: "#586961", marginBottom: 10 }}>
+          Currently tracking {monthLabel(state.currentBudgetMonth)}. At the start of a new month this closes automatically and logs how much was saved (budget − spent) in each category; tap the archive icon to close it manually.
+        </div>
+        {(state.budgetHistory || []).length === 0 && <div style={{ fontSize: 13, color: "#9CA9A2" }}>No closed months yet.</div>}
+        {(state.budgetHistory || []).map((h) => (
+          <div key={h.id} style={{ borderBottom: "1px solid #223129", padding: "9px 0" }}>
+            <div className="fos-row" style={{ border: "none", padding: 0, fontWeight: 600 }}>
+              <span>{monthLabel(h.month)}</span>
+              <span className="fos-num" style={{ color: h.totalSaved >= 0 ? "#4FA37B" : "#C05746" }}>{h.totalSaved >= 0 ? "" : "−"}{fmt(Math.abs(h.totalSaved))} {h.totalSaved >= 0 ? "saved" : "over"}</span>
+            </div>
+            <div style={{ marginTop: 6, paddingLeft: 10, borderLeft: "2px solid #223129" }}>
+              {Object.entries(h.entries).map(([c, e]) => (
+                <div key={c} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#9CA9A2", padding: "3px 0" }}>
+                  <span>{catIcon(state, c)} {c}</span>
+                  <span className="fos-num" style={{ color: e.saved >= 0 ? "#4FA37B" : "#C05746" }}>{e.saved >= 0 ? "" : "−"}{fmt(Math.abs(e.saved))}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="fos-section-title">💵 Income</div>
+      <div className="fos-card">
+        <div className="fos-row"><span>✅ Received Income</span><span className="fos-num">{fmt(state.receivedIncome)}</span></div>
+        <div className="fos-row"><span>⏳ Expected Income</span><span className="fos-num">{fmt(state.expectedIncome)}</span></div>
+        <div className="fos-row"><span>💵 Total Budgeted Income</span><span className="fos-num">{fmt(totals.totalBudgetedIncome)}</span></div>
+      </div>
+
+      <div className="fos-grid" style={{ marginTop: 26 }}>
+        <div className="fos-card">
+          <div className="fos-label">
+            <span>🎯 Monthly Savings Goal</span>
+            <button className="fos-iconbtn" onClick={() => setGoalModal("savings")} title="Edit savings goal"><Pencil size={14} /></button>
+          </div>
+          <div className="fos-row"><span>Target</span><span className="fos-num">{fmt(state.savingsTarget)}</span></div>
+          <div className="fos-row"><span>Saved</span><span className="fos-num">{fmt(state.savingsSaved)}</span></div>
+          <div className="fos-row"><span>Remaining</span><span className="fos-num">{fmt(totals.remainingSavings)}</span></div>
+          {state.savingsTarget > 0 && state.savingsSaved >= state.savingsTarget && (
+            <div style={{ marginTop: 8, fontSize: 12, color: "#4FA37B", display: "flex", alignItems: "center", gap: 4 }}>
+              <CheckCircle2 size={13} /> Goal achieved — tap ✎ to raise it
+            </div>
+          )}
+        </div>
+        <div className="fos-card">
+          <div className="fos-label">
+            <span>🛟 Emergency Fund</span>
+            <button className="fos-iconbtn" onClick={() => setGoalModal("emergency")} title="Edit emergency fund target"><Pencil size={14} /></button>
+          </div>
+          <div className="fos-row"><span>Target</span><span className="fos-num">{fmt(state.emergencyTarget)}</span></div>
+          <div className="fos-row"><span>Saved</span><span className="fos-num">{fmt(totals.efSaved)}</span></div>
+          <div className="fos-row"><span>Remaining</span><span className="fos-num">{fmt(totals.remainingEF)}</span></div>
+          {state.emergencyTarget > 0 && totals.efSaved >= state.emergencyTarget && (
+            <div style={{ marginTop: 8, fontSize: 12, color: "#4FA37B", display: "flex", alignItems: "center", gap: 4 }}>
+              <CheckCircle2 size={13} /> Goal achieved — tap ✎ to raise it
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="fos-section-title">📈 Expected Surplus After All Expense</div>
+      <div className="fos-card">
+        <div style={{ fontSize: 20, fontWeight: 600, color: totals.surplus >= 0 ? "#4FA37B" : "#C05746", marginBottom: 10 }} className="fos-num">
+          {totals.surplus >= 0 ? "🟢" : "🔴"} {fmt(totals.surplus)}
+        </div>
+        <div className="fos-row"><span>💧 Liquid Assets</span><span className="fos-num">+{fmt(totals.liquidAssets)}</span></div>
+        <div className="fos-row"><span>📋 Probable Expense</span><span className="fos-num">−{fmt(totals.remainingBudget)}</span></div>
+        <div className="fos-row"><span>🎯 Monthly Saving Goal</span><span className="fos-num">−{fmt(totals.monthlySavingGoal)}</span></div>
+        <div className="fos-num" style={{ fontSize: 11.5, color: "#9CA9A2", marginTop: 8, paddingTop: 8, borderTop: "1px solid #223129" }}>
+          {fmt(totals.liquidAssets)} − {fmt(totals.remainingBudget)} − {fmt(totals.monthlySavingGoal)} = <span style={{ color: totals.surplus >= 0 ? "#4FA37B" : "#C05746", fontWeight: 600 }}>{fmt(totals.surplus)}</span>
+        </div>
+        <div style={{ fontSize: 11, color: "#586961", marginTop: 8 }}>
+          Expected Surplus After All Expense = Liquid Assets − Probable Expense − Monthly Saving Goal. Every figure above is pulled from the same numbers shown in All Account Status and Budget Summary — nothing is calculated separately. Liabilities and non-liquid assets aren't part of this formula since they're tracked separately.
+        </div>
+      </div>
+
+      <div className="fos-section-title">💳 Liabilities</div>
+      <div className="fos-card">
+        {state.liabilities.length === 0 && <div style={{ fontSize: 13, color: "#9CA9A2" }}>No liabilities recorded.</div>}
+        {state.liabilities.map((l) => {
+          const status = liabStatus(l);
+          const remaining = liabRemaining(l);
+          const isOpen = !!expandedLiab[l.id];
+          return (
+            <div key={l.id} style={{ borderBottom: "1px solid #223129", padding: "9px 0" }}>
+              <div className="fos-row" style={{ border: "none", padding: 0 }}>
+                <span style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                  <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    {l.creditor}
+                    <span className={`fos-badge ${status}`} title="Loan Status">{LOAN_STATUS_LABEL[status]}</span>
+                  </span>
+                  <span style={{ fontSize: 11, color: "#9CA9A2" }}>
+                    {fmt(l.paid || 0)} paid of {fmt(l.amount)}
+                    {l.payments?.length > 0 && (
+                      <button className="fos-iconbtn" style={{ display: "inline-flex", verticalAlign: -3, marginLeft: 4 }} onClick={() => setExpandedLiab((p) => ({ ...p, [l.id]: !p[l.id] }))}>
+                        {isOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      </button>
+                    )}
+                  </span>
+                  <span style={{ fontSize: 11, color: "#9CA9A2", display: "flex", alignItems: "center", gap: 4 }}>
+                    Return Date: {l.returnDate || "Anytime"}
+                    <button className="fos-iconbtn" style={{ display: "inline-flex" }} onClick={(e) => { e.stopPropagation(); setReturnDateModal(l.id); }} title="Edit return date">
+                      <Pencil size={11} />
+                    </button>
+                  </span>
+                </span>
+                <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span className="fos-num">{fmt(remaining)}</span>
+                  {status !== "settled" && (
+                    <button className="fos-btn tiny" onClick={() => setPayModal(l.id)}>Pay</button>
+                  )}
+                </span>
+              </div>
+              {isOpen && (
+                <div style={{ marginTop: 8, paddingLeft: 10, borderLeft: "2px solid #223129" }}>
+                  {l.payments.map((p) => (
+                    <div key={p.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "#9CA9A2", padding: "3px 0" }}>
+                      <span>{new Date(p.date).toLocaleDateString()} · {p.account}{p.note ? " · " + p.note : ""}</span>
+                      <span className="fos-num">{fmt(p.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <div className="fos-row" style={{ fontWeight: 600 }}><span>Total Loan</span><span className="fos-num">{fmt(totals.liabilitiesSum)}</span></div>
+      </div>
+
+      <div className="fos-section-title">
+        <span>📦 Pending Orders</span>
+        <button className="fos-iconbtn" onClick={() => setOrderModal("new")} title="Add order"><Plus size={18} /></button>
+      </div>
+      <div className="fos-card">
+        {state.pendingOrders.length === 0 && <div style={{ fontSize: 13, color: "#9CA9A2", marginBottom: 12 }}>No pending orders.</div>}
+        {state.pendingOrders.map((o) => (
+          <div className="fos-row" key={o.id} style={{ flexWrap: "wrap" }}>
+            <span><Package size={13} style={{ verticalAlign: -2, marginRight: 4 }} />{o.item}</span>
+            <span style={{ fontSize: 12, color: "#9CA9A2", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {o.status === "paid" ? "✅ Paid" : o.paymentType === "cod" ? "💵 Payable on Delivery" : "⏳ Unpaid"} ({fmt(o.amount)})
+              {o.delivered ? " · 📬 Delivered" : " · 🚚 Not Delivered"} {o.note && "• " + o.note}
+              {o.status !== "paid" && (
+                <button className="fos-btn tiny" onClick={() => setOrderModal({ markPaid: o.id })}>Mark Paid</button>
+              )}
+              <button className="fos-btn tiny secondary" onClick={() => toggleOrderDelivered(o.id)}>
+                <Truck size={12} style={{ marginRight: 3, verticalAlign: -2 }} />{o.delivered ? "Undo Delivered" : "Mark Delivered"}
+              </button>
+              <button className="fos-iconbtn" onClick={() => removeOrder(o.id)} title="Remove order"><Trash2 size={13} /></button>
+            </span>
+          </div>
+        ))}
+        <button className="fos-btn secondary" style={{ width: "100%", marginTop: 12 }} onClick={() => setOrderModal("new")}>
+          <Plus size={15} /> Add Order
+        </button>
+      </div>
+
+      <div className="fos-section-title">🧾 Recent Transactions</div>
+      <div className="fos-card">
+        {state.transactions.length === 0 && <div style={{ fontSize: 13, color: "#9CA9A2" }}>No transactions recorded yet.</div>}
+        {state.transactions.slice(0, 15).map((t, i) => (
+          <div className="fos-row" key={t.id}>
+            <span style={{ display: "flex", flexDirection: "column" }}>
+              <span>
+                {t.type === "income" ? "💰 " + (t.source || "Income")
+                  : t.type === "expense" ? `${catIcon(state, t.category)} ${t.description || t.category}`
+                  : t.type === "liability_payment" ? `💳 Payment to ${t.creditor}`
+                  : `🔁 ${t.from} → ${t.to}`}
+              </span>
+              <span style={{ fontSize: 11, color: "#9CA9A2" }}>{new Date(t.date).toLocaleDateString()}{i === 0 ? " · latest" : ""}</span>
+            </span>
+            <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className="fos-num" style={{ color: t.type === "income" ? "#4FA37B" : (t.type === "expense" || t.type === "liability_payment") ? "#C05746" : "#EDEBE3" }}>
+                {(t.type === "expense" || t.type === "liability_payment") ? "−" : t.type === "income" ? "+" : ""}{fmt(t.amount)}
+              </span>
+              <button className="fos-iconbtn" title="Delete transaction" onClick={() => askConfirm("Delete this transaction? This will also reverse its effect on balances/budget.", () => deleteTransaction(t.id))}>
+                <Trash2 size={13} />
+              </button>
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <div className="fos-section-title">🏆 Achievements</div>
+      <div className="fos-card">
+        {state.achievements.length === 0 && <div style={{ fontSize: 13, color: "#9CA9A2", marginBottom: 12 }}>No achievements logged yet — goal raises and settled debts land here automatically, or add your own milestone.</div>}
+        {state.achievements.slice(0, 12).map((a) => (
+          <div className="fos-row" key={a.id} style={{ flexWrap: "wrap" }}>
+            <span style={{ display: "flex", flexDirection: "column" }}>
+              <span>{a.title}</span>
+              {a.detail && <span style={{ fontSize: 12, color: "#9CA9A2" }}>{a.detail}</span>}
+            </span>
+            <span style={{ fontSize: 11, color: "#9CA9A2" }}>{new Date(a.date).toLocaleDateString()}</span>
+          </div>
+        ))}
+        <button className="fos-btn secondary" style={{ width: "100%", marginTop: 12 }} onClick={() => setAchModal("manual")}>
+          <Plus size={15} /> Add Achievement
+        </button>
+      </div>
+
+      <div className="fos-section-title">📄 Financial Reports</div>
+      <div className="fos-card">
+        <div style={{ fontSize: 12, color: "#9CA9A2", marginBottom: 12 }}>
+          Generate a fully detailed report — income, expenses by category, liabilities, transactions, and achievements — for a chosen period, as a PDF or Word file.
+        </div>
+        <button className="fos-btn secondary" style={{ width: "100%" }} onClick={() => setReportModal(true)}>
+          <Download size={15} /> Generate Report
+        </button>
+      </div>
+
+      <div className="fos-section-title">☁️ Backup</div>
+      <div className="fos-card">
+        <div style={{ fontSize: 12, color: "#9CA9A2", marginBottom: 12 }}>
+          This ledger auto-saves on this device. For extra safety, back up a copy to Google Drive, Dropbox, email — wherever you like.
+        </div>
+        <button className="fos-btn" style={{ width: "100%", marginBottom: 8 }} onClick={shareBackup}>
+          <Upload size={15} /> Share Backup…
+        </button>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          <button className="fos-btn secondary" onClick={exportBackup}><Download size={15} /> Download File</button>
+          <button className="fos-btn secondary" onClick={triggerImport}><Upload size={15} /> Import Backup</button>
+        </div>
+        <div style={{ borderTop: "1px solid #2C3D35", margin: "12px 0 10px", paddingTop: 10 }}>
+          <div style={{ fontSize: 12, color: "#9CA9A2", marginBottom: 8 }}>
+            Or connect Google Drive for one-tap backups (one-time setup required).
+          </div>
+          <button className="fos-btn secondary" style={{ width: "100%" }} onClick={backupToGoogleDrive} disabled={driveBusy}>
+            <ShieldCheck size={15} /> {driveBusy ? "Backing up…" : driveClientId ? "Backup to Google Drive" : "Set Up Google Drive Backup"}
+          </button>
+          {driveClientId && (
+            <button
+              onClick={() => setDriveModalOpen(true)}
+              style={{ background: "none", border: "none", color: "#9CA9A2", fontSize: 11, marginTop: 8, textDecoration: "underline", cursor: "pointer", width: "100%" }}
+            >
+              Change Google Drive setup
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="fos-section-title">🖥️ System Status</div>
+      <div className="fos-card">
+        <div className="fos-row"><span>Ledger</span><span style={{ color: "#4FA37B", fontSize: 13 }}>Fully Reconciled</span></div>
+        <div className="fos-row"><span>Official {new Date().toLocaleString("en-US", { month: "long" })} Budget</span><span style={{ color: "#4FA37B", fontSize: 13 }}>Active</span></div>
+        <div className="fos-row"><span>Dashboard</span><span style={{ color: "#4FA37B", fontSize: 13 }}>Up to Date</span></div>
+        <div className="fos-row"><span>Finance OS</span><span style={{ color: "#4FA37B", fontSize: 13 }}>Healthy</span></div>
+      </div>
+
+      {modal && (
+        <TxModal type={modal} state={state} categories={categories} liquidAccounts={nonFrozenAccounts} allAccounts={allAccountNames} onClose={() => setModal(null)} onSubmit={(tx) => { addTransaction(tx); setModal(null); }} />
+      )}
+
+      {achModal && (
+        <SimpleFormModal
+          title="🏆 Add Achievement"
+          fields={[{ key: "title", label: "Title", placeholder: "e.g. First ৳50,000 income month" }, { key: "detail", label: "Detail (optional)", placeholder: "Add a short note" }]}
+          onClose={() => setAchModal(null)}
+          onSubmit={(vals) => { if (vals.title?.trim()) { addAchievement(vals.title.trim(), (vals.detail || "").trim()); setAchModal(null); } }}
+        />
+      )}
+
+      {budgetModal && (
+        <BudgetModal
+          mode={budgetModal.mode}
+          category={budgetModal.category}
+          categories={categories}
+          state={state}
+          onClose={() => setBudgetModal(null)}
+          onSubmit={(payload) => { saveBudget(payload); setBudgetModal(null); }}
+        />
+      )}
+
+      {goalModal && (
+        <GoalModal
+          type={goalModal}
+          state={state}
+          totals={totals}
+          onClose={() => setGoalModal(null)}
+          onSubmit={(updates) => { saveGoal(goalModal, updates); setGoalModal(null); }}
+        />
+      )}
+
+      {payModal && (
+        <PayLiabilityModal
+          liability={state.liabilities.find((l) => l.id === payModal)}
+          accounts={nonFrozenAccounts}
+          onClose={() => setPayModal(null)}
+          onSubmit={(payload) => { payLiability(payModal, payload); setPayModal(null); }}
+        />
+      )}
+
+      {orderModal && (
+        <OrderModal
+          mode={orderModal === "new" ? "new" : "markPaid"}
+          order={orderModal !== "new" ? state.pendingOrders.find((o) => o.id === orderModal.markPaid) : null}
+          categories={categories}
+          accounts={nonFrozenAccounts}
+          onClose={() => setOrderModal(null)}
+          onSubmitNew={(payload) => { addOrder(payload); setOrderModal(null); }}
+          onSubmitMarkPaid={(payload) => { markOrderPaid(orderModal.markPaid, payload); setOrderModal(null); }}
+        />
+      )}
+
+      {returnDateModal && (
+        <ReturnDateModal
+          liability={state.liabilities.find((l) => l.id === returnDateModal)}
+          onClose={() => setReturnDateModal(null)}
+          onSubmit={(value) => { updateReturnDate(returnDateModal, value); setReturnDateModal(null); }}
+        />
+      )}
+
+      {reportModal && (
+        <ReportModal
+          periods={REPORT_PERIODS}
+          onClose={() => setReportModal(false)}
+          onGenerate={(periodKey, format) => { downloadReport(periodKey, format); setReportModal(false); }}
+        />
+      )}
+
+      {confirmModal && (
+        <ConfirmModal
+          message={confirmModal.message}
+          onClose={() => setConfirmModal(null)}
+          onConfirm={() => { confirmModal.onConfirm(); setConfirmModal(null); }}
+        />
+      )}
+
+      {driveModalOpen && (
+        <DriveSetupModal
+          initialClientId={driveClientId}
+          onClose={() => setDriveModalOpen(false)}
+          onSave={saveDriveClientId}
+        />
+      )}
+
+      {accountModal && (
+        <AccountModal
+          onClose={() => setAccountModal(null)}
+          onSubmit={(payload) => { addAccount(payload); setAccountModal(null); }}
+        />
+      )}
+
+      {assetModal && (
+        <AssetModal
+          onClose={() => setAssetModal(null)}
+          onSubmit={(payload) => { addNonLiquidAsset(payload); setAssetModal(null); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function TxModal({ type, state, categories, liquidAccounts, allAccounts, onClose, onSubmit }) {
+  const [amount, setAmount] = useState("");
+  const [account, setAccount] = useState(liquidAccounts[0]);
+  const [from, setFrom] = useState(liquidAccounts[0]);
+  const [to, setTo] = useState(allAccounts[1] || allAccounts[0]);
+  const [category, setCategory] = useState(categories[0]);
+  const [source, setSource] = useState("");
+  const [status, setStatus] = useState("received");
+  const [description, setDescription] = useState("");
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [date, setDate] = useState(todayStr);
+
+  const titles = { income: "Log Income", expense: "Log Expense", transfer: "Transfer Funds" };
+
+  const submit = () => {
+    if (!amount || Number(amount) <= 0) return;
+    const txDate = date || todayStr;
+    if (type === "income") onSubmit({ type, amount: Number(amount), source, account, status, description, date: txDate });
+    else if (type === "expense") onSubmit({ type, amount: Number(amount), category, account, description, date: txDate });
+    else onSubmit({ type, amount: Number(amount), from, to, description, date: txDate });
+  };
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>{titles[type]}</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+
+        <div className="fos-field">
+          <label className="fos-label">Amount (৳)</label>
+          <input className="fos-input" type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" autoFocus />
+        </div>
+
+        <div className="fos-field">
+          <label className="fos-label">Date (leave as today if unsure)</label>
+          <input className="fos-input" type="date" value={date} max={todayStr} onChange={(e) => setDate(e.target.value)} />
+        </div>
+
+        {type === "income" && (
+          <>
+            <div className="fos-field"><label className="fos-label">Source</label><input className="fos-input" value={source} onChange={(e) => setSource(e.target.value)} placeholder="e.g. Salary, Freelance" /></div>
+            <div className="fos-field"><label className="fos-label">Status</label>
+              <select className="fos-select" value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="received">Received</option>
+                <option value="expected">Expected</option>
+              </select>
+            </div>
+            {status === "received" && (
+              <div className="fos-field"><label className="fos-label">Receiving Account</label>
+                <select className="fos-select" value={account} onChange={(e) => setAccount(e.target.value)}>
+                  {allAccounts.map((a) => <option key={a} value={a}>{a}</option>)}
+                </select>
+              </div>
+            )}
+          </>
+        )}
+
+        {type === "expense" && (
+          <>
+            <div className="fos-field"><label className="fos-label">Category</label>
+              <select className="fos-select" value={category} onChange={(e) => setCategory(e.target.value)}>
+                {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div className="fos-field"><label className="fos-label">Payment Account</label>
+              <select className="fos-select" value={account} onChange={(e) => setAccount(e.target.value)}>
+                {liquidAccounts.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            </div>
+          </>
+        )}
+
+        {type === "transfer" && (
+          <>
+            <div className="fos-field"><label className="fos-label">From Account</label>
+              <select className="fos-select" value={from} onChange={(e) => setFrom(e.target.value)}>
+                {liquidAccounts.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            </div>
+            <div className="fos-field"><label className="fos-label">To Account</label>
+              <select className="fos-select" value={to} onChange={(e) => setTo(e.target.value)}>
+                {allAccounts.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            </div>
+          </>
+        )}
+
+        <div className="fos-field"><label className="fos-label">Description</label><input className="fos-input" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional note" /></div>
+
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={submit}><Plus size={15} /> Record</button>
+      </div>
+    </div>
+  );
+}
+
+function SimpleFormModal({ title, fields, onClose, onSubmit }) {
+  const [vals, setVals] = useState({});
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>{title}</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+        {fields.map((f) => (
+          <div className="fos-field" key={f.key}>
+            <label className="fos-label">{f.label}</label>
+            <input className="fos-input" autoFocus={f === fields[0]} value={vals[f.key] || ""} onChange={(e) => setVals((v) => ({ ...v, [f.key]: e.target.value }))} placeholder={f.placeholder} />
+          </div>
+        ))}
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={() => onSubmit(vals)}><Plus size={15} /> Save</button>
+      </div>
+    </div>
+  );
+}
+
+function BudgetModal({ mode, category, categories, state, onClose, onSubmit }) {
+  const [useNew, setUseNew] = useState(mode === "new" && categories.length === 0);
+  const [selected, setSelected] = useState(category || categories[0] || "");
+  const [newName, setNewName] = useState("");
+  const [icon, setIcon] = useState("📦");
+  const [amount, setAmount] = useState(category ? String(state.categoryBudget[category] || 0) : "");
+
+  useEffect(() => {
+    if (!useNew && selected) setAmount(String(state.categoryBudget[selected] || 0));
+  }, [selected, useNew]);
+
+  const submit = () => {
+    if (useNew) {
+      if (!newName.trim()) return;
+      onSubmit({ newCategoryName: newName, amount, icon });
+    } else {
+      if (!selected) return;
+      onSubmit({ category: selected, amount });
+    }
+  };
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>💼 Budget Category</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+
+        <div className="fos-tab">
+          <button className={!useNew ? "active" : ""} onClick={() => setUseNew(false)} disabled={categories.length === 0}>Existing Category</button>
+          <button className={useNew ? "active" : ""} onClick={() => setUseNew(true)}>New Category</button>
+        </div>
+
+        {!useNew ? (
+          <div className="fos-field">
+            <label className="fos-label">Category</label>
+            <select className="fos-select" value={selected} onChange={(e) => setSelected(e.target.value)}>
+              {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+        ) : (
+          <>
+            <div className="fos-field">
+              <label className="fos-label">Category Name</label>
+              <input className="fos-input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Gym Membership" autoFocus />
+            </div>
+            <div className="fos-field">
+              <label className="fos-label">Icon (emoji, optional)</label>
+              <input className="fos-input" value={icon} onChange={(e) => setIcon(e.target.value)} maxLength={4} />
+            </div>
+          </>
+        )}
+
+        <div className="fos-field">
+          <label className="fos-label">Monthly Budget (৳)</label>
+          <input className="fos-input" type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </div>
+
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={submit}>
+          <Plus size={15} /> {useNew ? "Create Budget" : "Update Budget"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function GoalModal({ type, state, totals, onClose, onSubmit }) {
+  const isSavings = type === "savings";
+  const [target, setTarget] = useState(String(isSavings ? state.savingsTarget : state.emergencyTarget));
+  const [saved, setSaved] = useState(String(state.savingsSaved));
+
+  const submit = () => {
+    const t = Number(target);
+    if (!t || t < 0) return;
+    if (isSavings) onSubmit({ target: t, saved: Number(saved) || 0 });
+    else onSubmit({ target: t });
+  };
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>{isSavings ? "🎯 Edit Savings Goal" : "🛟 Edit Emergency Fund Target"}</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Target (৳)</label>
+          <input className="fos-input" type="number" inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)} autoFocus />
+        </div>
+        {isSavings ? (
+          <div className="fos-field">
+            <label className="fos-label">Saved So Far (৳)</label>
+            <input className="fos-input" type="number" inputMode="decimal" value={saved} onChange={(e) => setSaved(e.target.value)} />
+          </div>
+        ) : (
+          <div style={{ fontSize: 12, color: "#9CA9A2", marginBottom: 12 }}>
+            Emergency Fund's "Saved" tracks the actual balance in your Emergency Fund account ({fmt(totals.efSaved)}) — transfer money into it to increase it.
+          </div>
+        )}
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={submit}><Plus size={15} /> Save</button>
+      </div>
+    </div>
+  );
+}
+
+function PayLiabilityModal({ liability, accounts, onClose, onSubmit }) {
+  const remaining = liability ? liabRemaining(liability) : 0;
+  const [amount, setAmount] = useState(String(remaining));
+  const [account, setAccount] = useState(accounts[0]);
+  const [note, setNote] = useState("");
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [date, setDate] = useState(todayStr);
+
+  if (!liability) return null;
+
+  const submit = () => {
+    const amt = Number(amount);
+    if (!amt || amt <= 0) return;
+    onSubmit({ amount: Math.min(amt, remaining), date, account, note });
+  };
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>💳 Pay {liability.creditor}</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+        <div style={{ fontSize: 12, color: "#9CA9A2", marginBottom: 14 }}>{fmt(remaining)} remaining of {fmt(liability.amount)}</div>
+        <div className="fos-field">
+          <label className="fos-label">Payment Amount (৳)</label>
+          <input className="fos-input" type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Date</label>
+          <input className="fos-input" type="date" value={date} max={todayStr} onChange={(e) => setDate(e.target.value)} />
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Pay From</label>
+          <select className="fos-select" value={account} onChange={(e) => setAccount(e.target.value)}>
+            {accounts.map((a) => <option key={a} value={a}>{a}</option>)}
+          </select>
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Note (optional)</label>
+          <input className="fos-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional note" />
+        </div>
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={submit}><Plus size={15} /> Record Payment</button>
+      </div>
+    </div>
+  );
+}
+
+function OrderModal({ mode, order, categories, accounts, onClose, onSubmitNew, onSubmitMarkPaid }) {
+  const [item, setItem] = useState("");
+  const [amount, setAmount] = useState("");
+  const [status, setStatus] = useState("unpaid");
+  const [note, setNote] = useState("");
+  const [category, setCategory] = useState(categories[0]);
+  const [account, setAccount] = useState(accounts[0]);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const [date, setDate] = useState(todayStr);
+
+  const submit = () => {
+    if (mode === "markPaid") {
+      onSubmitMarkPaid({ category, account });
+      return;
+    }
+    if (!item.trim() || !amount || Number(amount) <= 0) return;
+    onSubmitNew({
+      item: item.trim(), amount: Number(amount), status, note, date,
+      paymentType: status === "paid" ? "prepaid" : "cod",
+      category: status === "paid" ? category : undefined,
+      account: status === "paid" ? account : undefined,
+    });
+  };
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>{mode === "markPaid" ? `📦 Mark "${order?.item}" Paid` : "📦 Add Pending Order"}</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+
+        {mode === "new" && (
+          <>
+            <div className="fos-field">
+              <label className="fos-label">Item</label>
+              <input className="fos-input" value={item} onChange={(e) => setItem(e.target.value)} placeholder="What are you ordering?" autoFocus />
+            </div>
+            <div className="fos-field">
+              <label className="fos-label">Amount (৳)</label>
+              <input className="fos-input" type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            </div>
+            <div className="fos-field">
+              <label className="fos-label">Date</label>
+              <input className="fos-input" type="date" value={date} max={todayStr} onChange={(e) => setDate(e.target.value)} />
+            </div>
+            <div className="fos-field">
+              <label className="fos-label">Payment</label>
+              <select className="fos-select" value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="unpaid">Payable on Delivery (COD)</option>
+                <option value="paid">Already Paid</option>
+              </select>
+            </div>
+          </>
+        )}
+
+        {(status === "paid" || mode === "markPaid") && (
+          <>
+            <div className="fos-field">
+              <label className="fos-label">Category</label>
+              <select className="fos-select" value={category} onChange={(e) => setCategory(e.target.value)}>
+                {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div className="fos-field">
+              <label className="fos-label">Paid From</label>
+              <select className="fos-select" value={account} onChange={(e) => setAccount(e.target.value)}>
+                {accounts.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            </div>
+          </>
+        )}
+
+        {mode === "new" && (
+          <div className="fos-field">
+            <label className="fos-label">Note (optional)</label>
+            <input className="fos-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Expected delivery date" />
+          </div>
+        )}
+
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={submit}><Plus size={15} /> {mode === "markPaid" ? "Confirm Paid" : "Add Order"}</button>
+      </div>
+    </div>
+  );
+}
+
+function AccountModal({ onClose, onSubmit }) {
+  const [name, setName] = useState("");
+  const [amount, setAmount] = useState("0");
+  const [liquid, setLiquid] = useState(true);
+
+  const submit = () => {
+    if (!name.trim()) return;
+    onSubmit({ name: name.trim(), amount: Number(amount) || 0, liquid });
+  };
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>💳 Add Account</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Account Name</label>
+          <input className="fos-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. IFIC Bank" autoFocus />
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Starting Amount (৳)</label>
+          <input className="fos-input" type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </div>
+        <div className="fos-tab">
+          <button className={liquid ? "active" : ""} onClick={() => setLiquid(true)}>Liquid (counts toward totals)</button>
+          <button className={!liquid ? "active" : ""} onClick={() => setLiquid(false)}>Not Liquid</button>
+        </div>
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={submit}><Plus size={15} /> Add Account</button>
+      </div>
+    </div>
+  );
+}
+
+function AssetModal({ onClose, onSubmit }) {
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState(NON_LIQUID_CATEGORIES[0]);
+  const [value, setValue] = useState("");
+
+  const submit = () => {
+    if (!name.trim() || !value || Number(value) <= 0) return;
+    onSubmit({ name: name.trim(), category, expectedMarketValue: Number(value) });
+  };
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>📦 Add Non-Liquid Asset</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Name</label>
+          <input className="fos-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Family Land, Motorcycle" autoFocus />
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Category</label>
+          <select className="fos-select" value={category} onChange={(e) => setCategory(e.target.value)}>
+            {NON_LIQUID_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Expected Market Value (৳)</label>
+          <input className="fos-input" type="number" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} />
+        </div>
+        <div style={{ fontSize: 11, color: "#586961", marginBottom: 12 }}>Counted in Net Worth, but not in Liquid Assets or Expected Surplus — since it's not cash you can spend right now.</div>
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={submit}><Plus size={15} /> Add Asset</button>
+      </div>
+    </div>
+  );
+}
+
+function ReturnDateModal({ liability, onClose, onSubmit }) {
+  const isAnytime0 = !liability || !liability.returnDate || liability.returnDate === "Anytime";
+  const [anytime, setAnytime] = useState(isAnytime0);
+  const [date, setDate] = useState(!isAnytime0 ? liability.returnDate : "");
+
+  if (!liability) return null;
+
+  const submit = () => onSubmit(anytime ? "Anytime" : (date || "Anytime"));
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>📅 Return Date — {liability.creditor}</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+
+        <div className="fos-tab">
+          <button className={anytime ? "active" : ""} onClick={() => setAnytime(true)}>Anytime</button>
+          <button className={!anytime ? "active" : ""} onClick={() => setAnytime(false)}>Set a Date</button>
+        </div>
+
+        {!anytime && (
+          <div className="fos-field">
+            <label className="fos-label">Return Date</label>
+            <input className="fos-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} autoFocus />
+          </div>
+        )}
+
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={submit}><Plus size={15} /> Save</button>
+      </div>
+    </div>
+  );
+}
+
+function ConfirmModal({ message, onClose, onConfirm }) {
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>⚠️ Confirm</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+        <div style={{ fontSize: 13, color: "#EDEBE3", marginBottom: 16, lineHeight: 1.5 }}>{message}</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="fos-btn secondary" style={{ flex: 1 }} onClick={onClose}>Cancel</button>
+          <button className="fos-btn" style={{ flex: 1 }} onClick={onConfirm}>Confirm</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DriveSetupModal({ initialClientId, onClose, onSave }) {
+  const [clientId, setClientId] = useState(initialClientId || "");
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>🔐 Connect Google Drive</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+        <div style={{ fontSize: 12.5, color: "#9CA9A2", lineHeight: 1.65, marginBottom: 12 }}>
+          This app has no server of its own, so one-tap Drive backups need your own free Google API key. One-time setup:
+          <ol style={{ paddingLeft: 18, margin: "8px 0" }}>
+            <li>Go to <b>console.cloud.google.com</b> and create a project (any name).</li>
+            <li><b>APIs &amp; Services → Library</b> → enable the <b>Google Drive API</b>.</li>
+            <li><b>APIs &amp; Services → OAuth consent screen</b> → set it up as "External" and add yourself as a test user.</li>
+            <li><b>APIs &amp; Services → Credentials → Create Credentials → OAuth client ID</b> → type "Web application".</li>
+            <li>Under <b>Authorized JavaScript origins</b>, add the exact URL you host this app at (e.g. https://yourname.github.io).</li>
+            <li>Copy the <b>Client ID</b> it gives you and paste it below.</li>
+          </ol>
+          Your Client ID is stored only on this device. Backups go straight from your phone to your own Drive — nothing passes through us or anyone else.
+        </div>
+        <div className="fos-field">
+          <label className="fos-label">Google OAuth Client ID</label>
+          <input className="fos-input" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="xxxxxxxxxx.apps.googleusercontent.com" autoFocus />
+        </div>
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={() => onSave(clientId.trim())}><Plus size={15} /> Save &amp; Connect</button>
+      </div>
+    </div>
+  );
+}
+
+function ReportModal({ periods, onClose, onGenerate }) {
+  const keys = Object.keys(periods);
+  const [period, setPeriod] = useState(keys[1] || keys[0]);
+  const [format, setFormat] = useState("pdf");
+
+  return (
+    <div className="fos-modal-backdrop" onClick={onClose}>
+      <div className="fos-modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ fontFamily: "Fraunces,serif", fontSize: 18, fontWeight: 600 }}>📄 Generate Financial Report</div>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: "#9CA9A2" }}><X size={20} /></button>
+        </div>
+
+        <div className="fos-field">
+          <label className="fos-label">Period</label>
+          <div className="fos-period-tab">
+            {keys.map((k) => (
+              <button key={k} className={period === k ? "active" : ""} onClick={() => setPeriod(k)}>{periods[k].label}</button>
+            ))}
+          </div>
+        </div>
+
+        <div className="fos-field">
+          <label className="fos-label">Format</label>
+          <div className="fos-tab">
+            <button className={format === "pdf" ? "active" : ""} onClick={() => setFormat("pdf")}>PDF (Print)</button>
+            <button className={format === "word" ? "active" : ""} onClick={() => setFormat("word")}>Word (.doc)</button>
+          </div>
+        </div>
+
+        <div style={{ fontSize: 11, color: "#586961", marginBottom: 12 }}>
+          {format === "pdf"
+            ? "Opens a print-ready report in a new tab — choose \"Save as PDF\" in your browser's print dialog."
+            : "Downloads a .doc file with the full report, ready to open and edit in Word."}
+        </div>
+
+        <button className="fos-btn" style={{ width: "100%", marginTop: 6 }} onClick={() => onGenerate(period, format)}>
+          <Download size={15} /> Generate {format === "pdf" ? "PDF" : "Word"} Report
+        </button>
+      </div>
+    </div>
+  );
+}
+
+      const root = ReactDOM.createRoot(document.getElementById("root"));
+      root.render(<FinanceOS />);
+  </script>
+
+  <script>
+    // Registering this is what makes the app installable and able to
+    // launch offline. Only works when served over http(s), not file://.
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
